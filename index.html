@@ -2650,6 +2650,22 @@ $('#pIniEjemplo').onclick = async () => {
   render(); mostrarPortada(false); mostrarVista('presupuesto');
 };
 
+/* Enlace a una partida: «#partida=3.3.3.1&nombre=Puertas de habitaciones» muestra esa plantilla con su
+   precio, sin agregarla. Lo usa «Ver en Maestro APU» de Archiblocks. Si el código cambió, manda el nombre. */
+function abrirDesdeEnlace(){
+  const q = new URLSearchParams(location.hash.slice(1));
+  const cod = q.get('partida'), nombre = q.get('nombre');
+  if (!cod) return;
+  history.replaceState(null, '', location.pathname + location.search);   // recargar no la vuelve a abrir
+  const t = (nombre && PLANTILLAS.find(x => x.n === nombre)) || PLANTILLAS.find(x => x.cod === cod);
+  if (!t) return toast('No se encontró la partida ' + cod);
+  mostrarPortada(false); mostrarVista('presupuesto');
+  $('#btnAddPlantilla').click();
+  $('#buscaTpl').value = t.cod + ' ' + t.n;
+  renderPlantillas();
+}
+window.addEventListener('hashchange', abrirDesdeEnlace);
+
 /* =====================================================================
    ARRANQUE
    ===================================================================== */
@@ -2682,6 +2698,7 @@ function sincronizarBase(){
   render();
   // primera visita (o proyecto vacío): se parte por la página de inicio
   if (!habia || !state.filas.length) mostrarPortada(true);
+  abrirDesdeEnlace();
 })();
 </script>
 </html>
