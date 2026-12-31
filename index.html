@@ -618,7 +618,7 @@ footer.pie a{color:var(--gris)}
       <button class="portada-btn" id="pIniJson">
         <span class="pic pic-archi"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7 12 12v10l-9-5z" fill="#8b1e2d" stroke="none"/><path d="M12 2 21 7v10l-9 5-9-5V7z"/><path d="M12 12 21 7M12 12v10M12 12 3 7"/></svg></span>
         <b>Carga tu Archiblocks</b>
-        <span>Sube el archivo de tu modelo de archiblocks.cl: se cubica solo y arma el presupuesto (también abre proyectos JSON de Maestro APU)</span>
+        <span>Sube el presupuesto que baja «Llevar a Maestro APU», con sus precios, o el archivo de tu modelo (también abre proyectos JSON de Maestro APU)</span>
       </button>
       <button class="portada-btn destacado" id="pIniCero">
         <span class="pic">✚</span>
@@ -700,7 +700,7 @@ const parseNum = v => {
 let uid = () => 'r' + (state.seq = (state.seq||0) + 1);
 function toast(msg){
   const t = $('#toast'); t.textContent = msg; t.classList.add('ver');
-  clearTimeout(t._h); t._h = setTimeout(()=>t.classList.remove('ver'), 3200);
+  clearTimeout(t._h); t._h = setTimeout(()=>t.classList.remove('ver'), Math.max(3200, msg.length * 45));   // lo que se demora en leerse
 }
 
 /* Confirmación con diálogo propio: los confirm()/prompt() nativos están
@@ -1964,6 +1964,7 @@ $('#btnAbrir').onclick = () => $('#fileAbrir').click();
 /* carga un JSON: proyecto nativo de Maestro APU o itemizado externo (archiblocks.cl) */
 function cargarJsonTexto(txt, nombreArchivo){
   const data = JSON.parse(String(txt).replace(/^﻿/,''));
+  if (data && data.formato === 'archiblocks-presupuesto'){ abrirPresupuestoArchiblocks(data); return; }
   if (data && data.proyecto && Array.isArray(data.filas)){
     state = data; render(); mostrarVista('presupuesto');
     toast('Proyecto cargado: ' + (state.proyecto.nombre || nombreArchivo || ''));
@@ -1975,12 +1976,47 @@ function cargarJsonTexto(txt, nombreArchivo){
     if (!filas.length) throw new Error('el modelo no contiene elementos cubicables');
     if (!state.proyecto.nombre && data.projectInfo && data.projectInfo.nombre)
       state.proyecto.nombre = data.projectInfo.nombre;
-    agregarFilasImportadas(filas, 'Modelo archiblocks.cl cubicado');
+    agregarFilasImportadas(filas, 'Modelo archiblocks.cl cubicado, sin precios',
+      ' Para traerlo con los precios de la biblioteca, usa «Llevar a Maestro APU» en las propiedades del cuadro de presupuesto.');
     return;
   }
   const filas = filasDesdeJsonExterno(data);
   if (!filas.length) throw new Error('formato JSON no reconocido');
   agregarFilasImportadas(filas, 'JSON importado');
+}
+
+/* ---------- Presupuesto de Archiblocks («Llevar a Maestro APU») ----------
+   Trae las cantidades y los precios que ya calculó su cuadro, así los dos totales calzan. El
+   formato lo escribe `core/presupuestoParaMaestroApu.ts` de projectbook: precios netos, y lo que
+   está por cotizar viene sin precio. */
+function filasDesdePresupuesto(data){
+  if (data.version !== 1) throw Object.assign(new Error('Este presupuesto es de una versión más nueva de Archiblocks: recarga Maestro APU y vuelve a abrirlo.'), {paraMostrar:true});
+  // los precios vienen netos: con el IVA incluido en los precios, cada uno lo lleva adentro
+  const pj = state.proyecto, conIva = pj.modoIva === 'neto' ? 1 : 1 + (pj.iva||0)/100;
+  const num = v => typeof v === 'number' && isFinite(v) && v > 0 ? v : 0;
+  const texto = v => typeof v === 'string' ? v.trim() : '';
+  const MESES = ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
+  return (Array.isArray(data.partidas) ? data.partidas : []).flatMap(f => {
+    if (texto(f && f.grupo)) return [{cap: texto(f.grupo)}];
+    const d = texto(f && f.partida);
+    if (!d) return [];
+    const [anio, mes] = texto(f.fecha).split('-');
+    const respaldo = [texto(f.fuente), texto(f.region) && 'Región ' + texto(f.region), MESES[mes - 1] && `${MESES[mes - 1]} ${anio}`].filter(Boolean).join(', ');
+    return [{cod: texto(f.codigo), d, u: texto(f.unidad) || 'un', c: num(f.cantidad), p: num(f.precio) * conIva, porCotizar: typeof f.precio !== 'number',
+             de: respaldo ? `Precio de la biblioteca: ${respaldo}${texto(f.incluye) ? '. ' + texto(f.incluye) : ''}` : 'Precio escrito en el proyecto de Archiblocks'}];
+  });
+}
+function abrirPresupuestoArchiblocks(data){
+  const filas = filasDesdePresupuesto(data), pj = state.proyecto;
+  const partidas = filas.filter(f => !f.cap), sinPrecio = partidas.filter(f => f.porCotizar).length;
+  if (!partidas.length) throw Object.assign(new Error('Este presupuesto de Archiblocks no trae partidas.'), {paraMostrar:true});
+  // en un presupuesto que ya tiene partidas, sus porcentajes se respetan
+  if (!state.filas.length){
+    if (data.gastosGenerales >= 0) pj.gg = data.gastosGenerales;
+    if (data.utilidad >= 0) pj.util = data.utilidad;
+  }
+  if (!pj.nombre && typeof data.proyecto === 'string') pj.nombre = data.proyecto;
+  agregarFilasImportadas(filas, 'Presupuesto de Archiblocks', sinPrecio ? ` ${sinPrecio === 1 ? 'A una le' : `A ${sinPrecio} les`} falta el precio o la cantidad, y no suma${sinPrecio === 1 ? '' : 'n'}.` : '');
 }
 
 /* ---------- Cubicación de un modelo de archiblocks.cl ----------
@@ -2170,7 +2206,7 @@ $('#fileAbrir').onchange = async e => {
   e.target.value = '';
   try{ cargarJsonTexto(await f.text(), f.name); }
   catch(err){
-    toast('No se reconoció el formato del JSON. Si viene de archiblocks.cl y no carga, envíame un archivo de ejemplo para ajustar el lector.');
+    toast(err.paraMostrar ? err.message : 'No se reconoció el formato del JSON. Si viene de archiblocks.cl y no carga, envíame un archivo de ejemplo para ajustar el lector.');
   }
 };
 
@@ -2290,24 +2326,24 @@ $('#btnImprimir').onclick = () => {
 $('#btnImportar').onclick = () => $('#fileExcel').click();
 
 /* agrega al presupuesto las filas {cap} | {cod,d,u,c,p} que entregan los lectores */
-function agregarFilasImportadas(filas, origen){
+function agregarFilasImportadas(filas, origen, aviso = ''){
   let np = 0, nc = 0, conAnalisis = 0;
   for (const r of filas){
     if (r.cap){ state.filas.push({t:'cap', id:uid(), nombre:r.cap}); nc++; }
     else {
       const p = {t:'p', id:uid(), codigo:r.cod || '', descripcion:r.d, unidad:r.u || 'un',
-                 metrado:r.c || 1, leyes:state.proyecto.leyes, herr:state.proyecto.herr, recursos:[]};
+                 metrado:r.de ? r.c : r.c || 1, leyes:state.proyecto.leyes, herr:state.proyecto.herr, recursos:[]};
       if (r.recursos && r.recursos.length){
         p.recursos = r.recursos.map(x => ({id:uid(), tipo:x.tipo, ref:null, d:x.d, u:x.u, c:x.c, pp:0, p:x.p}));
         conAnalisis++;
       }
       else if (r.p > 0) p.recursos.push({id:uid(), tipo:'SUB', ref:null,
-        d:'Precio unitario importado (desglósalo si quieres el análisis)', u:p.unidad, c:1, pp:0, p:r.p});
+        d:r.de || 'Precio unitario importado (desglósalo si quieres el análisis)', u:p.unidad, c:1, pp:0, p:r.p});
       state.filas.push(p); np++;
     }
   }
   render(); mostrarVista('presupuesto');
-  toast(`${origen}: ${np} partidas${conAnalisis ? ` (${conAnalisis} con su análisis de recursos)` : ''}${nc ? ` y ${nc} secciones` : ''} agregadas al final. Si querías reemplazar, usa «Nuevo» y vuelve a importar.`);
+  toast(`${origen}: ${np} partidas${conAnalisis ? ` (${conAnalisis} con su análisis de recursos)` : ''}${nc ? ` y ${nc} secciones` : ''} agregadas al final.${aviso} Si querías reemplazar, usa «Nuevo» y vuelve a importar.`);
 }
 
 $('#fileExcel').onchange = async e => {
